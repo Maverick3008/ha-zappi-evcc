@@ -1,0 +1,22 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect existing myenergi entities",
+        "description": "Select the Home Assistant entities exposed by your myenergi integration.",
+        "data": {
+          "charge_mode_entity": "Zappi Charge Mode select",
+          "max_current_entity": "Maximum current number",
+          "power_entity": "Charging power sensor (W)",
+          "plug_state_entity": "Plug status sensor"
+        }
+      }
+    },
+    "error": {
+      "entity_not_found": "Select an existing entity with the required domain."
+    },
+    "abort": {
+      "already_configured": "This Charge Mode entity is already configured."
+    }
+  }
+}
