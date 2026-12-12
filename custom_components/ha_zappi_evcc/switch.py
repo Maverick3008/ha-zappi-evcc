@@ -38,6 +38,10 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
         self._waiting = None
         self._starting = None
         self._removed = False
+        self._revision = 0
+        self._phase_sent = None
+        self._managed = None
+        self._corrected = False
 
     @property
     def available(self):
@@ -53,7 +57,10 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
         await super().async_added_to_hass()
         if MODE in self._inputs:
             self._phase = phase_selector(self.hass, self._source_entity_id)
-            if not self._phase:
+            if self._phase:
+                self.async_on_remove(async_track_state_change_event(
+                    self.hass, [self._phase, self._source_entity_id], self._phase_changed))
+            else:
                 _LOGGER.warning("No unique myenergi phase selector for %s. Keeping device phase settings", self._source_entity_id)
             self._granted = self.is_on
             self.async_on_remove(async_track_state_change_event(
@@ -95,7 +102,8 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
 
     @property
     def extra_state_attributes(self):
-        return {"phase_selector": self._phase, "pending_mode": self._waiting}
+        return {"phase_selector": self._phase, "pending_mode": self._waiting,
+                "pending_phase": self._phase_sent}
 
     def _cancel_checks(self):
         self._generation += 1
@@ -107,6 +115,7 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
 
     async def async_will_remove_from_hass(self):
         self._removed = True
+        self._revision += 1
         self._cancel_checks()
         await super().async_will_remove_from_hass()
 
@@ -129,6 +138,14 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
         except (ValueError, TypeError):
             return False
 
+    async def _refresh(self):
+        async with asyncio.timeout(10):
+            # Plug, power and phase share a myenergi coordinator.
+            await self.hass.services.async_call(
+                "homeassistant", "update_entity",
+                {"entity_id": self._entry.data[CONF_PLUG_STATE_ENTITY]}, blocking=True,
+            )
+
     def _schedule(self, stage, target, index=0):
         """One cancellable timer. Never hold the switch lock across cloud polling."""
         if self._removed:
@@ -147,22 +164,16 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
             self._cancel_timer = None
             refreshed = False
             try:
-                async with asyncio.timeout(10):
-                    # The plug sensor shares the myenergi coordinator with power and phase.
-                    await self.hass.services.async_call(
-                        "homeassistant", "update_entity",
-                        {"entity_id": self._entry.data[CONF_PLUG_STATE_ENTITY]},
-                        blocking=True,
-                    )
+                await self._refresh()
                 refreshed = True
             except (HomeAssistantError, TimeoutError) as err:
                 _LOGGER.warning("Zappi status refresh failed: %s", err)
             async with self._lock:
                 if generation != self._generation:
                     return
-                # Observing a start must never send another mode command or
-                # revoke permission. Eco+ may wait for surplus indefinitely.
                 if stage == "start":
+                    if refreshed and await self._guard_phase():
+                        return
                     if (target == self._target() and index + 1 < len(checks)
                             and not (refreshed and self._charging_confirmed(target))):
                         self._schedule(stage, target, index + 1)
@@ -172,12 +183,18 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
                 if target != self._target():
                     await self._apply()
                     return
+                # Cancelling a timer cannot cancel an already sent cloud write.
+                # Only a report of that exact setting releases the next write.
+                if refreshed and self._phase_sent:
+                    phase = self.hass.states.get(self._phase)
+                    if phase and phase.state == self._phase_sent:
+                        self._phase_sent = None
                 if refreshed and self._stopped():
                     if stage == "stop":
                         self._cancel_checks()
                         self.async_write_ha_state()
                         return
-                    if stage == "idle" or self._phase_ready(target):
+                    if stage == "idle" or self._phase_sent is None:
                         self._cancel_checks()
                         await self._apply()
                         self.async_write_ha_state()
@@ -202,6 +219,8 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
         target = self._target()
         if target == "Stopped":
             self._granted = False
+            self._managed = None
+            self._corrected = False
         if self._removed or self._waiting == target or self._starting == target:
             return
         interrupted = self._waiting is not None
@@ -212,16 +231,21 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
                 self._schedule("stop", target)
             return
 
-        if self._phase and (not self._phase_ready(target) or interrupted):
+        if self._phase and (self._phase_sent or not self._phase_ready(target) or interrupted):
+            self._managed = None
             if not self._stopped():
                 await self._mode("Stopped")
                 self._schedule("idle", target)
+                return
+            if self._phase_sent:
+                self._schedule("phase", target)
                 return
             if not self._phase_ready(target):
                 phase = self.hass.states.get(self._phase)
                 desired = PHASES[target]
                 if not phase or phase.state not in ("1", "3", "auto") or desired not in phase.attributes.get("options", []):
                     raise HomeAssistantError(f"{self._phase} cannot select {desired}")
+                self._phase_sent = desired
                 await self.hass.services.async_call(
                     "select", "select_option",
                     {"entity_id": self._phase, "option": desired}, blocking=True,
@@ -236,24 +260,79 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
                 return
         if not self._removed:
             sent = await self._mode(target)
+            if self._phase and self._granted:
+                self._managed = target
             if sent and MODE in self._inputs and self._granted:
                 self._schedule("start", target)
 
-    async def _changed(self, event):
+    async def _guard_phase(self):
+        """Correct late, conflicting phase feedback once per grant, only at rest."""
+        target = self._managed
+        if (self._removed or not target or target != self._target()
+                or not self.is_on or self.source_state.state != target):
+            return False
+        phase = self.hass.states.get(self._phase)
+        if not phase or phase.state not in ("1", "3", "auto") or self._phase_ready(target):
+            return False
+        self._managed = None
+        self._cancel_checks()
+        if self._corrected:
+            _LOGGER.warning("Repeated phase mismatch on %s. Stopping", self._source_entity_id)
+            self._granted = False
+        else:
+            self._corrected = True
+            _LOGGER.warning("Late phase change on %s. Pausing to verify %s",
+                            self._source_entity_id, PHASES[target])
+        await self._apply()
+        return True
+
+    async def _phase_changed(self, event):
         async with self._lock:
-            if self._granted and (self.is_on or self._pending or self._waiting):
+            await self._guard_phase()
+
+    async def _settle(self):
+        """Let the separate evcc enable and mode messages converge."""
+        await asyncio.sleep(1)
+
+    async def _request(self, enable=False):
+        if self._removed:
+            return
+        if enable:
+            self._granted = True
+        elif not self._granted:
+            return
+        elif (self._target() != "Stopped" and not self.is_on and not self._pending
+              and not self._waiting and not self._starting):
+            # A queued start reads the final input values when its delay ends.
+            # An off event must still invalidate it, even when already stopped.
+            return
+        self._revision += 1
+        revision = self._revision
+        target = self._target()
+        if self._phase and target != "Stopped" and target not in (self._waiting, self._starting):
+            await self._settle()
+            if revision != self._revision or self._removed:
+                return
+            # Re-read the current setting before a direct start. A write in
+            # flight always uses the separate phase acknowledgement path.
+            if not self._phase_sent and not self.is_on and self._target() != "Stopped":
+                await self._refresh()
+        async with self._lock:
+            if revision == self._revision and not self._removed:
                 await self._apply()
+
+    async def _changed(self, event):
+        await self._request()
 
     async def async_turn_on(self, **kwargs):
-        async with self._lock:
-            self._granted = True
-            try:
-                await self._apply()
-            except Exception:
-                self._granted = False
-                raise
+        try:
+            await self._request(enable=True)
+        except Exception:
+            self._granted = False
+            raise
 
     async def async_turn_off(self, **kwargs):
+        self._revision += 1
         self._granted = False
         async with self._lock:
             self._granted = False
