@@ -1,10 +1,11 @@
 {
-  "domain": "ha_zappi_evcc",
-  "name": "Zappi evcc bridge",
   "codeowners": [],
   "config_flow": true,
-  "documentation": "https://github.com/REPLACE_WITH_OWNER/ha-zappi-evcc",
+  "documentation": "https://github.com/Maverick3008/ha-zappi-evcc",
+  "domain": "ha_zappi_evcc",
   "iot_class": "local_push",
+  "issue_tracker": "https://github.com/Maverick3008/ha-zappi-evcc/issues",
+  "name": "Zappi evcc bridge",
   "requirements": [],
-  "version": "0.1.0"
+  "version": "0.2.0b1"
 }

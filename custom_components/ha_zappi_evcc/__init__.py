@@ -14,6 +14,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up configured bridge entities."""
     entry.runtime_data = dict(entry.data)
+    entry.async_on_unload(entry.add_update_listener(_reload))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -24,3 +25,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
     entry.runtime_data = None
     return True
+
+
+async def _reload(hass, entry):
+    await hass.config_entries.async_reload(entry.entry_id)

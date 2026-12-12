@@ -1,45 +1,37 @@
-# ha-zappi-evcc
+# Zappi evcc bridge
 
-A Home Assistant custom integration that presents existing myenergi Zappi entities as a compact set of entities for **evcc** to consume. It does not talk to the Zappi or myenergi cloud directly: it reads/writes the source entities already maintained by your myenergi integration.
+This Home Assistant integration maps myenergi entities to an evcc Home Assistant Charger. It uses existing Home Assistant integrations and stores no cloud credentials.
 
-## Confirmed mapping
+## Installation and upgrade
 
-| Purpose | Existing HA entity / values | Bridge entity behavior |
-|---|---|---|
-| Charging enable | Existing Charge Mode `select` | On → select **Fast**; Off → **Stopped** |
-| Maximum charge current | `number.zappi_charger_max_current_a` | Writable number forwarding the selected amperage |
-| Charging power | `sensor.hub_24278485_myenergi_hub_24278485_power_charging` | Read-only power sensor in W |
-| Plug / charging state | Existing Plug status sensor | `EV Disconnected` → `A`; `EV Connected` or `Waiting for EV` → `B`; `Charging` → `C` |
+1. Install the integration from this repository in HACS. For the beta, select version 0.2.0b1 with pre-releases enabled. Restart Home Assistant.
+2. Keep existing entries. For a new entry, add **Zappi evcc bridge** and select the myenergi charge mode, maximum current, charging power and plug status.
+3. In evcc select the bridge plug state (A/B/C), the same bridge switch for enabled status and control, the bridge maximum current and the bridge power sensor (W) as a separate meter.
+4. Existing installations retain Fast/Stopped and current forwarding by default. To enable the beta behavior, stop charging in evcc first. In Home Assistant go to **Settings → Devices & services → Zappi evcc bridge → Configure**. Enable mode control and select these four evcc entities from the same loadpoint.
 
-The plug-status source entity ID is not included in the confirmed context, and the Charge Mode entity ID is not confirmed either. Select both during setup. The power sensor and max-current number are prefilled with the confirmed IDs and can be changed if your entity IDs differ.
+| Field | Example entity pattern |
+|---|---|
+| Mode | select.evcc_NAME_mode |
+| Always charge | select.evcc_NAME_always_charge |
+| Smart cost active | binary_sensor.evcc_NAME_smart_cost_active |
+| Plan active | binary_sensor.evcc_NAME_plan_active |
 
-## Installation (HACS custom repository)
+## Mode control
 
-1. In HACS, open **Integrations → ⋮ → Custom repositories**.
-2. Add the GitHub repository URL after you create/publish this repository; choose **Integration** as the category.
-3. Install **Zappi evcc bridge**, then restart Home Assistant.
-4. Go to **Settings → Devices & services → Add integration**, search for **Zappi evcc bridge**, and select the Charge Mode `select` and Plug status source `sensor`. Confirm/edit the power and current entity IDs.
-5. In evcc, configure its Home Assistant integration/source to consume the generated bridge entities.
+| Condition in priority order | Zappi |
+|---|---|
+| Permission withdrawn, mode off or unknown | Stopped |
+| Now | Fast |
+| Smart during an active low-cost or scheduled slot | Fast |
+| Smart with Always charge on or once | Eco |
+| Other Smart permission | Eco+ |
 
-Alternatively, copy `custom_components/ha_zappi_evcc` into `<config>/custom_components/ha_zappi_evcc/` and restart Home Assistant. HACS is the intended distribution route here; no repository has been published or connected to GitHub by this scaffold task.
+Only an evcc switch-on grants permission from a stopped state. Changing inputs can switch modes during a session. An unavailable Always charge selection defaults to Eco+ in Smart outside tariff and plan slots. The bridge does not create tariffs or plans. A minimum SoC request alone does not select Fast.
 
-## Entities created
+**Power limits:** In mode control the number records evcc requests locally and never writes amperes to myenergi. Its value is not a measured current. Use this mode only when independent site and charger limits are sufficient and evcc current limiting is not required for load management. Check the existing Zappi current limit. Fast can use the full available power. Configure phase switching and minimum green level on the Zappi separately. For solar only use 100% green in Eco+. EVCC may still pause charging and may assume three phases for estimates.
 
-Entities use the `Zappi evcc bridge` device name. Their generated entity IDs are based on `switch.zappi_evcc_bridge_charging_enabled`, `number.zappi_evcc_bridge_max_current`, `sensor.zappi_evcc_bridge_charging_power`, and `sensor.zappi_evcc_bridge_plug_state` (Home Assistant may adjust IDs to avoid collisions). The last sensor reports literal evcc state letters A/B/C; check your evcc version's expected HA entity configuration before relying on it.
+## Verification and rollback
 
-## Requirements
+Check Stopped, Eco+, Eco and Fast on the physical charger and verify charging power, including a loss of surplus. Allow time for cloud updates. To roll back, stop charging, disable mode control and save. This restores current forwarding. No entity needs to be recreated.
 
-- Home Assistant with the myenergi integration already configured and exposing the source entities above.
-- The Charge Mode entity must be a `select` with options `Fast` and `Stopped`.
-- The current entity must be a writable `number`; power and plug status sources must be sensors.
-- No API keys, cloud credentials, or tokens are requested or stored.
-
-## Troubleshooting
-
-- Missing source entities: confirm their exact entity IDs and domains in **Developer tools → States**, then reconfigure the integration.
-- Charge mode options differ: this implementation deliberately uses the confirmed labels `Fast` and `Stopped`; a different locale/options list needs a code or configuration adjustment.
-- Unknown plug status: the bridge reports `unknown`; verify the source state's exact text.
-
-## Development
-
-Run tests with `pytest -q` in a Home Assistant development environment. See [QUALITY_SCALE.md](docs/QUALITY_SCALE.md) for the quality-scale status and remaining work. This is an initial scaffold, not a certified Home Assistant or evcc integration.
+Run Python 3.12 with Home Assistant 2025.1.4 and pytest installed, then run `python -m pytest -q`. Tests use simulated entity states and services. They do not operate a charger.

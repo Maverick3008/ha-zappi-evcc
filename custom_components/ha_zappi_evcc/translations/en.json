@@ -12,7 +12,30 @@
         }
       }
     },
-    "error": {"entity_not_found": "Select an existing entity with the required domain."},
-    "abort": {"already_configured": "This Charge Mode entity is already configured."}
+    "error": {
+      "entity_not_found": "Select an existing entity with the required domain."
+    },
+    "abort": {
+      "already_configured": "This Charge Mode entity is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "EVCC control",
+        "description": "Choose four entities from the same loadpoint. Use only if the Zappi can manage power independently. Active tariff and plan slots take priority and select Fast.",
+        "data": {
+          "dynamic": "Enable mode control (ignores current requests)",
+          "evcc_mode": "EVCC mode",
+          "evcc_always_charge": "Always charge",
+          "evcc_smart_cost_active": "Smart cost active",
+          "evcc_plan_active": "Plan active"
+        }
+      }
+    },
+    "error": {
+      "entity_not_found": "Select an existing entity with the required domain.",
+      "duplicate": "Choose four different entities."
+    }
   }
 }

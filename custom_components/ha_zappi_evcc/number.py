@@ -5,7 +5,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import CONF_MAX_CURRENT_ENTITY
+from .const import CONF_MAX_CURRENT_ENTITY, MODE
 from .entity import ZappiBridgeEntity
 
 
@@ -18,9 +18,12 @@ class ZappiMaxCurrent(ZappiBridgeEntity, NumberEntity):
 
     def __init__(self, entry, source_entity_id: str) -> None:
         super().__init__(entry, source_entity_id, "max_current", "Maximum current")
+        self._requested = None
 
     @property
     def native_value(self):
+        if self._requested is not None:
+            return self._requested
         state = self.source_state
         if state is None:
             return None
@@ -46,6 +49,10 @@ class ZappiMaxCurrent(ZappiBridgeEntity, NumberEntity):
         return self.source_state.attributes.get("unit_of_measurement", "A") if self.source_state else "A"
 
     async def async_set_native_value(self, value: float) -> None:
+        if MODE in self._entry.options:
+            self._requested = value
+            self.async_write_ha_state()
+            return
         if self.source_state is None:
             raise ValueError(f"Source entity {self._source_entity_id} is missing")
         await self.hass.services.async_call("number", "set_value",

@@ -1,0 +1,41 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Zappi verbinden",
+        "description": "Wähle die vorhandenen myenergi-Entitäten. Die Modussteuerung kannst du anschließend unter Konfigurieren aktivieren.",
+        "data": {
+          "charge_mode_entity": "Zappi-Lademodus",
+          "max_current_entity": "Maximaler Strom",
+          "power_entity": "Ladeleistung",
+          "plug_state_entity": "Steckerstatus"
+        }
+      }
+    },
+    "error": {
+      "entity_not_found": "Bitte eine vorhandene Entität des passenden Typs wählen."
+    },
+    "abort": {
+      "already_configured": "Diese Zappi ist schon eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "EVCC-Steuerung",
+        "description": "Wähle alle vier Entitäten desselben Ladepunkts. Nur verwenden, wenn die Zappi die Leistung selbst begrenzen darf. Aktive Tarif- und Planzeiten haben Vorrang und wählen Fast.",
+        "data": {
+          "dynamic": "Modussteuerung aktivieren (Ampere-Vorgaben werden ignoriert)",
+          "evcc_mode": "EVCC-Modus",
+          "evcc_always_charge": "Dauerhaft laden",
+          "evcc_smart_cost_active": "Günstiger Strom aktiv",
+          "evcc_plan_active": "Ladeplan aktiv"
+        }
+      }
+    },
+    "error": {
+      "entity_not_found": "Bitte eine vorhandene Entität des passenden Typs wählen.",
+      "duplicate": "Bitte vier unterschiedliche Entitäten wählen."
+    }
+  }
+}

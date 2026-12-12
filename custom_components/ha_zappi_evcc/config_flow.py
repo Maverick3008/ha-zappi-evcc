@@ -8,12 +8,13 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
+    INPUTS, MODE,
     CONF_CHARGE_MODE_ENTITY, CONF_MAX_CURRENT_ENTITY, CONF_PLUG_STATE_ENTITY,
     CONF_POWER_ENTITY, DEFAULT_MAX_CURRENT_ENTITY, DEFAULT_POWER_ENTITY, DOMAIN,
 )
 
 
-def _entity_selector(domain: str) -> selector.SelectSelector:
+def _entity_selector(domain: str) -> selector.EntitySelector:
     return selector.EntitySelector(selector.EntitySelectorConfig(domain=domain))
 
 
@@ -49,5 +50,31 @@ class ZappiEvccConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry):
-        """No options flow; edit by removing/re-adding for now."""
-        return None
+        return ModeOptions()
+
+
+class ModeOptions(config_entries.OptionsFlow):
+    """Select all four inputs from one evcc loadpoint."""
+
+    async def async_step_init(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            if not user_input["dynamic"]:
+                return self.async_create_entry(title="", data={})
+            for key, domain in INPUTS.items():
+                entity = user_input.get(key, "")
+                if not entity.startswith(domain + ".") or not self.hass.states.get(entity):
+                    errors[key] = "entity_not_found"
+            if not errors and len({user_input[key] for key in INPUTS}) != len(INPUTS):
+                errors["base"] = "duplicate"
+            if not errors:
+                return self.async_create_entry(
+                    title="", data={key: user_input[key] for key in INPUTS}
+                )
+
+        options = self.config_entry.options
+        fields = {vol.Required("dynamic", default=MODE in options): bool}
+        for key, domain in INPUTS.items():
+            fields[vol.Optional(key)] = _entity_selector(domain)
+        schema = self.add_suggested_values_to_schema(vol.Schema(fields), user_input or options)
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
