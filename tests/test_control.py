@@ -183,16 +183,22 @@ def test_phase_first(timers, mode, always, initial, expected, phase):
     run(s.async_turn_on())
     assert len(timers) == 1
     tick(timers)
-    assert s.source_state.state == expected and not timers
+    assert s.source_state.state == expected and timers[0][0] == 5
+    put("sensor.plug", "Charging")
+    put("sensor.power", "1420")
+    tick(timers)
+    assert not timers
 
 
 def test_active_transition_requires_idle(timers):
     s, put = phased()
     put(ALWAYS, "on")
     run(s.async_turn_on())
-    assert s.source_state.state == "Eco" and not timers
+    assert s.source_state.state == "Eco" and timers[0][0] == 5
     put("sensor.plug", "Charging")
     put("sensor.power", "1357")
+    tick(timers)
+    assert not timers
     put(MODE, "now")
     run(s._changed(None))
     assert s.source_state.state == "Stopped"
@@ -296,3 +302,61 @@ def test_removal_cancels_pending_start(timers):
     cancel.assert_called_once()
     run(old(None))
     assert not s.is_on and not timers
+
+
+@pytest.mark.parametrize("power", ["0", "unavailable", "unknown"])
+def test_start_waits_for_real_power(timers, power):
+    s, put = phased()
+    put(ALWAYS, "on")
+    run(s.async_turn_on())
+    put("sensor.plug", "Charging")
+    put("sensor.power", power)
+    tick(timers)
+    assert timers[0][0] == 10
+    put("sensor.power", "1400")
+    tick(timers)
+    assert not timers and s._granted and s.is_on
+
+
+def test_waiting_for_sun_is_not_a_failure(timers, caplog):
+    s, put = phased()
+    put("select.phases", "auto")
+    run(s.async_turn_on())
+    put("sensor.plug", "Waiting for EV")
+    for delay in [5, 10, 15]:
+        assert len(timers) == 1 and timers[0][0] == delay
+        run(s.async_turn_on())
+        tick(timers)
+    assert not timers and not caplog.records
+    assert s.source_state.state == "Eco+" and s._granted
+    assert s.hass.states.get("sensor.power").state == "0"
+    assert s.hass.services.async_call.await_count == 4
+
+
+def test_stop_cancels_start_poll(timers):
+    s, put = phased()
+    put(ALWAYS, "on")
+    run(s.async_turn_on())
+    _, old, cancel = timers.pop()
+    run(s.async_turn_off())
+    cancel.assert_called_once()
+    run(old(None))
+    assert len(timers) == 1
+    tick(timers)
+    assert not timers and not s.is_on and not s._granted
+
+
+def test_refresh_does_not_restart_manually_stopped_zappi(timers):
+    s, put = phased()
+    put(ALWAYS, "on")
+    run(s.async_turn_on())
+    put("select.zappi", "Stopped")
+    for _ in range(3):
+        tick(timers)
+    assert not s.is_on and not timers
+
+
+def test_legacy_has_no_start_timer(timers):
+    s, _, _ = setup(False)
+    run(s.async_turn_on())
+    assert s.is_on and not timers

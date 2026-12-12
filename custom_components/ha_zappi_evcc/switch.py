@@ -15,7 +15,7 @@ from .entity import ZappiBridgeEntity
 from .feedback import PHASES, idle, phase_selector
 
 _LOGGER = logging.getLogger(__name__)
-STOP_CHECKS = (5, 15, 30)
+FEEDBACK_CHECKS = (5, 15, 30)
 PHASE_CHECKS = (5, 15, 30, 60, 90)
 
 
@@ -36,6 +36,7 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
         self._cancel_timer = None
         self._generation = 0
         self._waiting = None
+        self._starting = None
         self._removed = False
 
     @property
@@ -89,6 +90,8 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
             self._pending = target if not self.source_state or self.source_state.state != target else None
         else:
             self._pending = None
+            return False
+        return True
 
     @property
     def extra_state_attributes(self):
@@ -97,6 +100,7 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
     def _cancel_checks(self):
         self._generation += 1
         self._waiting = None
+        self._starting = None
         if self._cancel_timer:
             self._cancel_timer()
             self._cancel_timer = None
@@ -114,13 +118,27 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
         return bool(self.source_state and self.source_state.state == "Stopped"
                     and self._pending in (None, "Stopped") and self._idle())
 
+    def _charging_confirmed(self, target):
+        plug = self.hass.states.get(self._entry.data[CONF_PLUG_STATE_ENTITY])
+        power = self.hass.states.get(self._entry.data[CONF_POWER_ENTITY])
+        if not (self.source_state and self.source_state.state == target
+                and plug and plug.state == "Charging" and power):
+            return False
+        try:
+            return float(power.state) > 0
+        except (ValueError, TypeError):
+            return False
+
     def _schedule(self, stage, target, index=0):
         """One cancellable timer. Never hold the switch lock across cloud polling."""
         if self._removed:
             return
-        self._waiting = target
+        if stage == "start":
+            self._starting = target
+        else:
+            self._waiting = target
         generation = self._generation
-        checks = PHASE_CHECKS if stage == "phase" else STOP_CHECKS
+        checks = PHASE_CHECKS if stage == "phase" else FEEDBACK_CHECKS
         delay = checks[index] - (checks[index - 1] if index else 0)
 
         async def check(_now):
@@ -141,6 +159,15 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
                 _LOGGER.warning("Zappi status refresh failed: %s", err)
             async with self._lock:
                 if generation != self._generation:
+                    return
+                # Observing a start must never send another mode command or
+                # revoke permission. Eco+ may wait for surplus indefinitely.
+                if stage == "start":
+                    if (target == self._target() and index + 1 < len(checks)
+                            and not (refreshed and self._charging_confirmed(target))):
+                        self._schedule(stage, target, index + 1)
+                    else:
+                        self._cancel_checks()
                     return
                 if target != self._target():
                     await self._apply()
@@ -175,7 +202,7 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
         target = self._target()
         if target == "Stopped":
             self._granted = False
-        if self._removed or self._waiting == target:
+        if self._removed or self._waiting == target or self._starting == target:
             return
         interrupted = self._waiting is not None
         self._cancel_checks()
@@ -208,7 +235,9 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
                 self._schedule("phase", target)
                 return
         if not self._removed:
-            await self._mode(target)
+            sent = await self._mode(target)
+            if sent and MODE in self._inputs and self._granted:
+                self._schedule("start", target)
 
     async def _changed(self, event):
         async with self._lock:

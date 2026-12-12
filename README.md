@@ -4,7 +4,7 @@ This Home Assistant integration maps myenergi entities to an evcc Home Assistant
 
 ## Installation and upgrade
 
-1. Install the integration from this repository in HACS. For the beta, select version 0.2.0b2 with pre-releases enabled. Restart Home Assistant.
+1. Install the integration from this repository in HACS. For the beta, select version 0.2.0b3 with pre-releases enabled. Restart Home Assistant.
 2. Keep existing entries. For a new entry, add **Zappi evcc bridge** and select the myenergi charge mode, maximum current, charging power and plug status.
 3. In evcc select the bridge plug state (A/B/C), the same bridge switch for enabled status and control, the bridge maximum current and the bridge power sensor (W) as a separate meter.
 4. Existing installations retain Fast/Stopped and current forwarding by default. To enable the beta behavior, stop charging in evcc first. In Home Assistant go to **Settings → Devices & services → Zappi evcc bridge → Configure**. Enable mode control and select these four evcc entities from the same loadpoint.
@@ -50,3 +50,7 @@ Update with evcc off and restart Home Assistant. Existing mode-control options a
 The selector controls the Zappi Eco settings. Actual AC power and active phases depend on the charger and vehicle. When a change is required, the bridge waits for Stopped, a non-charging plug status and zero measured power. It requests the setting and waits for confirmation before enabling. Allow up to 90 seconds plus service latency for phase feedback. Withdrawn permissions and unloads cancel pending starts. No measured power or plug states are fabricated.
 
 After stopping, the bridge requests refreshes of the myenergi plug sensor and its shared coordinator after approximately 5, 15 and 30 seconds, stopping early on confirmation. Persistent mismatches are logged. The independent evcc poll interval can still produce a transient warning. For rollback to beta 1, stop the loadpoint, reinstall v0.2.0b1, restart Home Assistant and check the phase preference on the charger.
+
+## Beta 3 start feedback
+
+With mode control enabled, each new Eco, Eco+ or Fast command starts a bounded refresh sequence. The bridge requests a myenergi coordinator update through the plug sensor after about 5, 15 and 30 seconds, including after a phase change. Cloud latency can shift these times. Checks stop when the expected mode, Charging and positive measured power agree. Waiting for surplus is valid. These checks never retry a mode command or withdraw permission. Stop, a different mode or unloading cancels obsolete checks. The normal polling interval and evcc's own refresh cycle are unchanged. Existing beta 2 settings carry over.
