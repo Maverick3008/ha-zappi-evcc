@@ -96,7 +96,8 @@ def test_sunset_during_phase_change(timers):
     assert selections(s) == ["auto"]
     site(s)
     tick(timers)
-    assert selections(s) == ["auto"] and not s._granted
+    assert selections(s) == ["auto"] and s.source_state.state == "Stopped"
+    assert s.is_on and s._solar_hold
 
 
 def test_consumed_surplus_and_sunset(timers):
@@ -112,7 +113,7 @@ def test_consumed_surplus_and_sunset(timers):
     assert selections(s) == ["Eco+", "Stopped"]
     site(s, 3500, -1800, 0, 0)
     run(s._pv_changed(None))
-    assert not s.is_on and not s._granted
+    assert s.source_state.state == "Stopped" and s.is_on and s._solar_hold
 
 
 def test_missing_unit_blocks_start():
@@ -169,7 +170,8 @@ def test_repeated_evcc_permission_in_darkness(timers):
     site(s)
     for _ in range(3):
         run(s.async_turn_on())
-    assert not selections(s) and not s._granted
+    assert not selections(s) and s.source_state.state == "Stopped"
+    assert s.is_on and s._solar_hold
     assert len(timers) == 1
     tick(timers)
     assert not timers

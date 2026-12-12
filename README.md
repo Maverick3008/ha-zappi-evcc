@@ -4,7 +4,7 @@ This Home Assistant integration maps myenergi entities to an evcc Home Assistant
 
 ## Installation and upgrade
 
-1. Install the integration from this repository in HACS. For the beta, select version 0.2.0b5 with pre-releases enabled. Restart Home Assistant.
+1. Install the integration from this repository in HACS. For the beta, select version 0.2.0b6 with pre-releases enabled. Restart Home Assistant.
 2. Keep existing entries. For a new entry, add **Zappi evcc bridge** and select the myenergi charge mode, maximum current, charging power and plug status.
 3. In evcc select the bridge plug state (A/B/C), the same bridge switch for enabled status and control, the bridge maximum current and the bridge power sensor (W) as a separate meter.
 4. Existing installations retain Fast/Stopped and current forwarding by default. To enable the beta behavior, stop charging in evcc first. In Home Assistant go to **Settings → Devices & services → Zappi evcc bridge → Configure**. Enable mode control and select these four evcc entities from the same loadpoint.
@@ -80,3 +80,20 @@ With an identified phase selector the bridge allows one second for evcc mode and
 During a managed session a conflicting phase setting, including a manual change, triggers a pause. The bridge waits for Stopped, an idle plug and 0 W before correcting once. Another mismatch stops the session and logs a warning. Stop evcc before manually changing phase settings. This guard tracks the reported selector, not individual conductor currents. Eco still follows available surplus above its minimum.
 
 To update, stop evcc, install v0.2.0b4 through HACS and restart Home Assistant. Keep the existing options. Verify Smart with Always charge selects Eco and phase 1. Then check Smart with PV permission selects Eco+ and auto. To revert, stop evcc, install v0.2.0b3, restart and verify the selector.
+
+## Beta 6 permission and device feedback
+
+With mode control enabled, keep using the same bridge switch for EVCC enabled status and control. During a phase change or a confirmed solar wait, the switch can be on while myenergi reports Stopped. This represents an accepted EVCC permission while the bridge temporarily inhibits output. For actual charging use plug state C and the measured power. Automations that need the wallbox setting itself should read the myenergi mode or the switch attribute `zappi_mode`.
+
+Start and stop feedback checks are bounded to three attempts (about 5, 15 and 30 seconds plus service latency). Phase confirmation has its own 90-second schedule. Once verification fails, the switch exposes the device state again and records a warning. A rejected service call fails immediately. Missing myenergi feedback still makes the switch unavailable. Manual changes outside transitions remain visible.
+
+When Always charge ends without enough surplus, the charger stays stopped. A solar wait ends when EVCC turns off. An early return to solar charging requires a renewed EVCC decision and sufficient surplus. The bridge derives `binary_sensor.evcc_NAME_enabled` and `sensor.evcc_NAME_pv_action` from the configured mode ID for this check. If these entities are renamed, a new explicit enable may be needed. PV readings alone do not enable charging.
+
+| Switch attribute | Meaning |
+|---|---|
+| evcc_permission | Permission retained by the bridge |
+| zappi_mode | Latest reported myenergi mode |
+| sync_status | synced, switching, starting, stopping, waiting_for_surplus, mismatch, unavailable or legacy |
+| sync_fault | Last failed verification or command until the next transition |
+
+Stop evcc before updating via HACS, then restart Home Assistant. No new settings are required for standard entity names. Check the switch state through a phase change and after disabling Always charge at night. No alerts are deleted. For rollback stop evcc, reinstall v0.2.0b5 and restart.

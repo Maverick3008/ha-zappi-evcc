@@ -213,7 +213,8 @@ def test_active_transition_requires_idle(timers):
     assert s.hass.states.get(s._phase).state == "1"
     put("sensor.power", "0")
     tick(timers)
-    assert s.hass.states.get(s._phase).state == "3" and not s.is_on
+    assert s.hass.states.get(s._phase).state == "3" and s.source_state.state == "Stopped"
+    assert s.is_on and s.extra_state_attributes["sync_status"] == "switching"
     tick(timers)
     assert s.source_state.state == "Fast"
 
@@ -262,7 +263,8 @@ def test_unknown_power_blocks_change(timers):
     put("sensor.power", "unavailable")
     run(s.async_turn_on())
     tick(timers)
-    assert s.hass.states.get(s._phase).state == "1" and not s.is_on
+    assert s.hass.states.get(s._phase).state == "1" and s.source_state.state == "Stopped"
+    assert s.is_on and s.extra_state_attributes["sync_status"] == "switching"
 
 
 def test_selector_matches_unique_device(monkeypatch):
@@ -286,7 +288,8 @@ def test_refresh_failure_does_not_authorize_start(timers):
     service = s.hass.services.async_call
     s.hass.services.async_call = AsyncMock(side_effect=HomeAssistantError("offline"))
     tick(timers)
-    assert not s.is_on
+    assert s.source_state.state == "Stopped"
+    assert s.is_on and s.extra_state_attributes["sync_status"] == "switching"
     s.hass.services.async_call = service
     tick(timers)
     assert s.source_state.state == "Eco+"
@@ -480,7 +483,8 @@ def test_no_phase_ack_no_start_after_new_request(timers):
         run(callback(None))
     assert not s._granted and selections(s) == ["auto"]
     run(s.async_turn_on())
-    assert selections(s) == ["auto"] and not s.is_on
+    assert selections(s) == ["auto"] and s.source_state.state == "Stopped"
+    assert s.is_on and s.extra_state_attributes["sync_status"] == "switching"
     assert s.extra_state_attributes["pending_phase"] == "auto"
 
 
@@ -494,7 +498,8 @@ def test_phase_ack_retained_across_off(timers):
         run(callback(None))
     put(ALWAYS, "on")
     run(s.async_turn_on())
-    assert not s.is_on and selections(s) == ["auto"]
+    assert s.source_state.state == "Stopped" and selections(s) == ["auto"]
+    assert s.is_on and s.extra_state_attributes["sync_status"] == "switching"
     put("select.phases", "auto")
     tick(timers)
     tick(timers)
@@ -506,7 +511,8 @@ def test_preflight_refresh_observes_changed_setting(timers):
     put(ALWAYS, "on")
     s._refresh = AsyncMock(side_effect=lambda: put("select.phases", "auto"))
     run(s.async_turn_on())
-    assert selections(s) == ["1"] and not s.is_on
+    assert selections(s) == ["1"] and s.source_state.state == "Stopped"
+    assert s.is_on and s.extra_state_attributes["sync_status"] == "switching"
 
 
 def test_refresh_failure_before_start(timers):
