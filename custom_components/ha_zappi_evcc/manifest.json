@@ -7,5 +7,5 @@
   "issue_tracker": "https://github.com/Maverick3008/ha-zappi-evcc/issues",
   "name": "Zappi evcc bridge",
   "requirements": [],
-  "version": "0.2.0b1"
+  "version": "0.2.0b2"
 }

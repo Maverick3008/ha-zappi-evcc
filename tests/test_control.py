@@ -21,6 +21,7 @@ def setup(dynamic=True):
            COST: "binary_sensor.cost", PLAN: "binary_sensor.plan"}
     entry = SimpleNamespace(entry_id="abc", options=ids if dynamic else {})
     switch = ZappiChargingSwitch(entry, "select.zappi")
+    switch.async_write_ha_state = Mock()
     number = ZappiMaxCurrent(entry, "number.current")
     number.async_write_ha_state = Mock()
     states = {}
@@ -129,3 +130,169 @@ def test_smart_cost_drops_to_solar():
     put(COST, "unavailable")
     run(s._changed(None))
     assert s.source_state.state == "Eco+"
+
+
+def phased():
+    s, _, put = setup()
+    s._entry.data = {"plug_state_entity": "sensor.plug", "power_entity": "sensor.power"}
+    s._phase = "select.phases"
+    put("sensor.plug", "EV Connected")
+    put("sensor.power", "0")
+    put("select.phases", "1")
+    states = s.hass.states
+    original = states.get
+
+    def get(key):
+        if key == "select.phases":
+            return State(key, original(key).state, {"options": ["1", "3", "auto"]})
+        return original(key)
+
+    states.get = get
+    writer = s.hass.services.async_call
+
+    async def dispatch(domain, service, data, blocking):
+        if domain == "homeassistant":
+            assert service == "update_entity" and data["entity_id"] == "sensor.plug"
+            return
+        await writer(domain, service, data, blocking)
+
+    s.hass.services.async_call = AsyncMock(side_effect=dispatch)
+    return s, put
+
+
+def tick(timers):
+    _, callback, cancel = timers.pop(0)
+    cancel.assert_not_called()
+    run(callback(None))
+
+
+@pytest.mark.parametrize("mode,always,initial,expected,phase", [
+    ("smart", "on", "auto", "Eco", "1"),
+    ("smart", "once", "3", "Eco", "1"),
+    ("smart", "off", "1", "Eco+", "auto"),
+    ("now", "off", "1", "Fast", "3"),
+])
+def test_phase_first(timers, mode, always, initial, expected, phase):
+    s, put = phased()
+    put(MODE, mode)
+    put(ALWAYS, always)
+    put("select.phases", initial)
+    run(s.async_turn_on())
+    assert s.source_state.state == "Stopped"
+    assert s.hass.states.get(s._phase).state == phase
+    run(s.async_turn_on())
+    assert len(timers) == 1
+    tick(timers)
+    assert s.source_state.state == expected and not timers
+
+
+def test_active_transition_requires_idle(timers):
+    s, put = phased()
+    put(ALWAYS, "on")
+    run(s.async_turn_on())
+    assert s.source_state.state == "Eco" and not timers
+    put("sensor.plug", "Charging")
+    put("sensor.power", "1357")
+    put(MODE, "now")
+    run(s._changed(None))
+    assert s.source_state.state == "Stopped"
+    put("sensor.plug", "EV Connected")
+    tick(timers)
+    assert s.hass.states.get(s._phase).state == "1"
+    put("sensor.power", "0")
+    tick(timers)
+    assert s.hass.states.get(s._phase).state == "3" and not s.is_on
+    tick(timers)
+    assert s.source_state.state == "Fast"
+
+
+def test_stop_preempts_old_phase_callback(timers):
+    s, put = phased()
+    run(s.async_turn_on())
+    _, old, cancel = timers.pop()
+    run(s.async_turn_off())
+    cancel.assert_called_once()
+    run(old(None))
+    tick(timers)
+    assert not timers and not s.is_on and not s._granted
+
+
+def test_evcc_off_before_callback(timers):
+    s, put = phased()
+    run(s.async_turn_on())
+    put(MODE, "off")
+    tick(timers)
+    assert not s.is_on and not s._granted
+
+
+def test_stop_refresh_delays_and_warning(timers, caplog):
+    s, put = phased()
+    put("sensor.plug", "Charging")
+    run(s.async_turn_off())
+    for delay in [5, 10, 15]:
+        assert timers[0][0] == delay
+        tick(timers)
+    assert "stop not confirmed" in caplog.text
+    assert not timers and s.hass.states.get("sensor.plug").state == "Charging"
+
+
+def test_delayed_phase_times_out(timers, caplog):
+    s, put = phased()
+    run(s.async_turn_on())
+    put("select.phases", "1")
+    for _ in range(5):
+        tick(timers)
+    assert "phase not confirmed" in caplog.text and not s.is_on and not timers
+
+
+def test_unknown_power_blocks_change(timers):
+    s, put = phased()
+    put("sensor.power", "unavailable")
+    run(s.async_turn_on())
+    tick(timers)
+    assert s.hass.states.get(s._phase).state == "1" and not s.is_on
+
+
+def test_selector_matches_unique_device(monkeypatch):
+    from custom_components.ha_zappi_evcc import feedback
+    registry = Mock()
+    mode = SimpleNamespace(device_id="z", platform="myenergi", config_entry_id="entry")
+    registry.async_get.return_value = mode
+    monkeypatch.setattr(feedback.er, "async_get", lambda hass: registry)
+    entries = [SimpleNamespace(platform="myenergi", config_entry_id="entry", domain="select",
+                               entity_id="select.renamed", unique_id="x-phase_setting_select")]
+    monkeypatch.setattr(feedback.er, "async_entries_for_device",
+                        lambda reg, device: entries if device == "z" else [])
+    assert feedback.phase_selector(None, "select.mode") == "select.renamed"
+    entries.append(entries[0])
+    assert feedback.phase_selector(None, "select.mode") is None
+
+
+def test_refresh_failure_does_not_authorize_start(timers):
+    s, put = phased()
+    run(s.async_turn_on())
+    service = s.hass.services.async_call
+    s.hass.services.async_call = AsyncMock(side_effect=HomeAssistantError("offline"))
+    tick(timers)
+    assert not s.is_on
+    s.hass.services.async_call = service
+    tick(timers)
+    assert s.source_state.state == "Eco+"
+
+
+def test_unavailable_selector_does_not_start(timers):
+    s, put = phased()
+    put("select.phases", "unavailable")
+    with pytest.raises(HomeAssistantError):
+        run(s.async_turn_on())
+    assert not s.is_on and not s._granted and not timers
+
+
+def test_removal_cancels_pending_start(timers):
+    s, put = phased()
+    run(s.async_turn_on())
+    _, old, cancel = timers.pop()
+    run(s.async_will_remove_from_hass())
+    cancel.assert_called_once()
+    run(old(None))
+    assert not s.is_on and not timers
