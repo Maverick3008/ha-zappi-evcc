@@ -23,19 +23,23 @@
     "step": {
       "init": {
         "title": "EVCC control",
-        "description": "Choose four entities from the same loadpoint. Use only if the Zappi can manage power independently. Active tariff and plan slots take priority and select Fast.",
+        "description": "Choose four entities from the same loadpoint. Use only if the Zappi can manage power independently. Active tariff and plan slots take priority and select Fast. Leave the four power sensors blank for standard EVCC names. Eco+ needs 1400 W of available solar surplus to start.",
         "data": {
           "dynamic": "Enable mode control (ignores current requests)",
           "evcc_mode": "EVCC mode",
           "evcc_always_charge": "Always charge",
           "evcc_smart_cost_active": "Smart cost active",
-          "evcc_plan_active": "Plan active"
+          "evcc_plan_active": "Plan active",
+          "evcc_pv_power": "PV power",
+          "evcc_grid_power": "Grid power (import positive)",
+          "evcc_battery_power": "Battery power (discharge positive)",
+          "evcc_charge_power": "Loadpoint charging power"
         }
       }
     },
     "error": {
       "entity_not_found": "Select an existing entity with the required domain.",
-      "duplicate": "Choose four different entities."
+      "duplicate": "Choose distinct entities."
     }
   }
 }

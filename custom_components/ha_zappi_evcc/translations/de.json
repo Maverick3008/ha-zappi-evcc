@@ -23,19 +23,23 @@
     "step": {
       "init": {
         "title": "EVCC-Steuerung",
-        "description": "Wähle alle vier Entitäten desselben Ladepunkts. Nur verwenden, wenn die Zappi die Leistung selbst begrenzen darf. Aktive Tarif- und Planzeiten haben Vorrang und wählen Fast.",
+        "description": "Wähle alle vier Entitäten desselben Ladepunkts. Nur verwenden, wenn die Zappi die Leistung selbst begrenzen darf. Aktive Tarif- und Planzeiten haben Vorrang und wählen Fast. Die vier Leistungssensoren sind optional, wenn die EVCC-Standardnamen passen. ECO+ startet ab 1.400 W verfügbarem PV-Überschuss.",
         "data": {
           "dynamic": "Modussteuerung aktivieren (Ampere-Vorgaben werden ignoriert)",
           "evcc_mode": "EVCC-Modus",
           "evcc_always_charge": "Dauerhaft laden",
           "evcc_smart_cost_active": "Günstiger Strom aktiv",
-          "evcc_plan_active": "Ladeplan aktiv"
+          "evcc_plan_active": "Ladeplan aktiv",
+          "evcc_pv_power": "PV-Leistung",
+          "evcc_grid_power": "Netzleistung (Bezug positiv)",
+          "evcc_battery_power": "Batterieleistung (Entladung positiv)",
+          "evcc_charge_power": "Ladeleistung dieses Ladepunkts"
         }
       }
     },
     "error": {
       "entity_not_found": "Bitte eine vorhandene Entität des passenden Typs wählen.",
-      "duplicate": "Bitte vier unterschiedliche Entitäten wählen."
+      "duplicate": "Bitte unterschiedliche Entitäten wählen."
     }
   }
 }

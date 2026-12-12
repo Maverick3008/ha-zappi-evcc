@@ -17,14 +17,19 @@ run = asyncio.run
 
 
 def setup(dynamic=True):
-    ids = {MODE: "select.mode", ALWAYS: "select.always",
+    ids = {MODE: "select.evcc_zappi_wallbox_mode", ALWAYS: "select.always",
            COST: "binary_sensor.cost", PLAN: "binary_sensor.plan"}
     entry = SimpleNamespace(entry_id="abc", options=ids if dynamic else {})
     switch = ZappiChargingSwitch(entry, "select.zappi")
     switch.async_write_ha_state = Mock()
+    switch._settle = AsyncMock()
     number = ZappiMaxCurrent(entry, "number.current")
     number.async_write_ha_state = Mock()
     states = {}
+
+    for key, value in [("pv", 5000), ("grid", -2000), ("battery", 0), ("zappi_wallbox_charge", 0)]:
+        name = f"sensor.evcc_{key}_power"
+        states[name] = State(name, str(value), {"unit_of_measurement": "W"})
 
     def put(key, value):
         name = ids.get(key, key)

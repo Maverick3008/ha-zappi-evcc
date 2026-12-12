@@ -12,6 +12,7 @@ from .const import (
     CONF_PLUG_STATE_ENTITY, CONF_POWER_ENTITY,
 )
 from .entity import ZappiBridgeEntity
+from .solar import BATTERY, MIN_SURPLUS, PV, sources, surplus, watts
 from .feedback import PHASES, idle, phase_selector
 
 _LOGGER = logging.getLogger(__name__)
@@ -29,6 +30,9 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
     def __init__(self, entry, source_entity_id):
         super().__init__(entry, source_entity_id, "charging_enabled", "Charging enabled")
         self._inputs = entry.options
+        self._solar = sources(self._inputs)
+        self._battery_required = BATTERY in self._inputs
+        self._solar_session = False
         self._lock = asyncio.Lock()
         self._granted = False
         self._pending = None
@@ -56,6 +60,9 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
         if MODE in self._inputs:
+            self._battery_required |= self.hass.states.get(self._solar[BATTERY]) is not None
+            self.async_on_remove(async_track_state_change_event(
+                self.hass, [self._solar[PV]], self._pv_changed))
             self._phase = phase_selector(self.hass, self._source_entity_id)
             if self._phase:
                 self.async_on_remove(async_track_state_change_event(
@@ -64,13 +71,22 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
                 _LOGGER.warning("No unique myenergi phase selector for %s. Keeping device phase settings", self._source_entity_id)
             self._granted = self.is_on
             self.async_on_remove(async_track_state_change_event(
-                self.hass, list(self._inputs.values()), self._changed))
+                self.hass, [self._inputs[k] for k in (MODE, ALWAYS, PLAN, COST)], self._changed))
             if self._granted:
                 await self._changed(None)
 
     def _value(self, key):
         state = self.hass.states.get(self._inputs[key])
         return state.state if state else None
+
+    def _surplus(self):
+        return surplus(self.hass.states, self._solar, self._battery_required)
+
+    async def _pv_changed(self, event):
+        # Solar telemetry can stop a session, never grant permission.
+        if self._granted and (self._solar_session or self._waiting == "Eco+"):
+            if self._target() == "Stopped":
+                await self._request()
 
     def _target(self):
         if not self._granted:
@@ -81,7 +97,13 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
             return "Stopped"
         if self._value(COST) == "on" or self._value(PLAN) == "on":
             return "Fast"
-        return "Eco" if self._value(ALWAYS) in ("on", "once") else "Eco+"
+        if self._value(ALWAYS) in ("on", "once"):
+            return "Eco"
+        # Use the threshold for entry, not as a second continuous regulator.
+        # Let the charger handle clouds once it is in Eco+, except at zero PV.
+        if self._solar_session and self.source_state and self.source_state.state == "Eco+":
+            return "Eco+" if (watts(self.hass.states.get(self._solar[PV])) or 0) > 0 else "Stopped"
+        return "Eco+" if (self._surplus() or 0) >= MIN_SURPLUS else "Stopped"
 
     async def _mode(self, target):
         state = self.source_state
@@ -103,7 +125,9 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
     @property
     def extra_state_attributes(self):
         return {"phase_selector": self._phase, "pending_mode": self._waiting,
-                "pending_phase": self._phase_sent}
+                "pending_phase": self._phase_sent,
+                "solar_start_threshold_w": MIN_SURPLUS if MODE in self._inputs else None,
+                "solar_sources": self._solar if MODE in self._inputs else None}
 
     def _cancel_checks(self):
         self._generation += 1
@@ -217,6 +241,8 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
 
     async def _apply(self):
         target = self._target()
+        if target != "Eco+":
+            self._solar_session = False
         if target == "Stopped":
             self._granted = False
             self._managed = None
@@ -234,6 +260,7 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
         if self._phase and (self._phase_sent or not self._phase_ready(target) or interrupted):
             self._managed = None
             if not self._stopped():
+                self._solar_session = False
                 await self._mode("Stopped")
                 self._schedule("idle", target)
                 return
@@ -260,6 +287,10 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
                 return
         if not self._removed:
             sent = await self._mode(target)
+            self._solar_session = target == "Eco+"
+            if self._solar_session and self._target() == "Stopped":
+                await self._apply()
+                return
             if self._phase and self._granted:
                 self._managed = target
             if sent and MODE in self._inputs and self._granted:
@@ -309,13 +340,18 @@ class ZappiChargingSwitch(ZappiBridgeEntity, SwitchEntity):
         self._revision += 1
         revision = self._revision
         target = self._target()
-        if self._phase and target != "Stopped" and target not in (self._waiting, self._starting):
+        # Enable can precede Always charge by a few hundred milliseconds.
+        # A solar veto on a new Smart grant must not swallow that update.
+        settling_smart = enable and MODE in self._inputs and self._value(MODE) == "smart"
+        if ((settling_smart and target == "Stopped") or
+                ((settling_smart or self._phase) and target != "Stopped"
+                 and target not in (self._waiting, self._starting))):
             await self._settle()
             if revision != self._revision or self._removed:
                 return
             # Re-read the current setting before a direct start. A write in
             # flight always uses the separate phase acknowledgement path.
-            if not self._phase_sent and not self.is_on and self._target() != "Stopped":
+            if self._phase and not self._phase_sent and not self.is_on and self._target() != "Stopped":
                 await self._refresh()
         async with self._lock:
             if revision == self._revision and not self._removed:

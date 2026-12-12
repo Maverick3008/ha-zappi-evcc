@@ -4,7 +4,7 @@ This Home Assistant integration maps myenergi entities to an evcc Home Assistant
 
 ## Installation and upgrade
 
-1. Install the integration from this repository in HACS. For the beta, select version 0.2.0b4 with pre-releases enabled. Restart Home Assistant.
+1. Install the integration from this repository in HACS. For the beta, select version 0.2.0b5 with pre-releases enabled. Restart Home Assistant.
 2. Keep existing entries. For a new entry, add **Zappi evcc bridge** and select the myenergi charge mode, maximum current, charging power and plug status.
 3. In evcc select the bridge plug state (A/B/C), the same bridge switch for enabled status and control, the bridge maximum current and the bridge power sensor (W) as a separate meter.
 4. Existing installations retain Fast/Stopped and current forwarding by default. To enable the beta behavior, stop charging in evcc first. In Home Assistant go to **Settings → Devices & services → Zappi evcc bridge → Configure**. Enable mode control and select these four evcc entities from the same loadpoint.
@@ -24,11 +24,29 @@ This Home Assistant integration maps myenergi entities to an evcc Home Assistant
 | Now | Fast |
 | Smart during an active low-cost or scheduled slot | Fast |
 | Smart with Always charge on or once | Eco |
-| Other Smart permission | Eco+ |
+| Other Smart permission with at least 1400 W of available solar surplus at entry | Eco+ |
+| Other Smart request without confirmed surplus at entry | Stopped |
 
-Only an evcc switch-on grants permission from a stopped state. Changing inputs can switch modes during a session. An unavailable Always charge selection defaults to Eco+ in Smart outside tariff and plan slots. The bridge does not create tariffs or plans. A minimum SoC request alone does not select Fast.
+Only an evcc switch-on grants permission from a stopped state. Changing inputs can switch modes during a session. An unavailable Always charge selection uses the same solar check in Smart outside tariff and plan slots. The bridge does not create tariffs or plans. A minimum SoC request alone does not select Fast.
 
 **Power limits:** In mode control the number records evcc requests locally and never writes amperes to myenergi. Its value is not a measured current. Use this mode only when independent site and charger limits are sufficient and evcc current limiting is not required for load management. Check the existing Zappi current limit. Fast can use the full available power. Configure phase switching and minimum green level on the Zappi separately. For solar only use 100% green in Eco+. EVCC may still pause charging and may assume three phases for estimates.
+
+## Beta 5 solar check
+
+Update with evcc off, install v0.2.0b5 in HACS and restart Home Assistant. Existing mode-control settings are retained. The check is automatic for the following default Home Assistant names. Override individual power sensors under Configure if needed. Verify the resolved IDs in the bridge switch attribute `solar_sources`. Use the same EVCC site and loadpoint as the mode input.
+
+| Measurement | Default | Convention |
+|---|---|---|
+| Solar generation | sensor.evcc_pv_power | positive generation |
+| Grid | sensor.evcc_grid_power | positive import |
+| Home battery | sensor.evcc_battery_power | positive discharge |
+| Loadpoint | sensor.evcc_NAME_charge_power | derived from select.evcc_NAME_mode |
+
+The bridge converts W and kW. Before entering Eco+, available power is the lower of PV generation and the loadpoint power minus grid import and positive battery discharge, floored at zero. This counts solar power already consumed by a charging vehicle. Export is negative grid import. There is no separate reserve added to the 1400 W minimum. An absent default battery sensor is treated as no battery. Select it explicitly if it was renamed. An unavailable configured battery sensor blocks solar starts.
+
+Missing, invalid or stale required readings (over 150 seconds) block entry. Grid and loadpoint reporting times must be within 15 seconds. The bridge checks again after a phase transition. If Always charge ends without enough surplus, it stops without requesting auto or Eco+. New PV readings alone cannot start the car. EVCC must grant permission. When already in Eco+, EVCC and the charger regulate temporary fluctuations. A zero or unavailable PV report stops the solar session. This is a start check, not a guarantee of zero grid imports. It does not change Fast, active plan or tariff slots, Always charge or legacy control.
+
+To revert to beta 4, stop EVCC, clear any optional power overrides in Configure, install v0.2.0b4 and restart. Beta 4 lacks this solar check.
 
 ## Verification and rollback
 

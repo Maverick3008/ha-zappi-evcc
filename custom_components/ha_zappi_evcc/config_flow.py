@@ -7,6 +7,7 @@ from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
+from .solar import SENSORS
 from .const import (
     INPUTS, MODE,
     CONF_CHARGE_MODE_ENTITY, CONF_MAX_CURRENT_ENTITY, CONF_PLUG_STATE_ENTITY,
@@ -65,16 +66,23 @@ class ModeOptions(config_entries.OptionsFlow):
                 entity = user_input.get(key, "")
                 if not entity.startswith(domain + ".") or not self.hass.states.get(entity):
                     errors[key] = "entity_not_found"
-            if not errors and len({user_input[key] for key in INPUTS}) != len(INPUTS):
+            selected = {key: user_input[key] for key in (*INPUTS, *SENSORS) if user_input.get(key)}
+            for key in SENSORS:
+                if key in selected and (not selected[key].startswith("sensor.")
+                                        or not self.hass.states.get(selected[key])):
+                    errors[key] = "entity_not_found"
+            if not errors and len(set(selected.values())) != len(selected):
                 errors["base"] = "duplicate"
             if not errors:
                 return self.async_create_entry(
-                    title="", data={key: user_input[key] for key in INPUTS}
+                    title="", data=selected
                 )
 
         options = self.config_entry.options
         fields = {vol.Required("dynamic", default=MODE in options): bool}
         for key, domain in INPUTS.items():
             fields[vol.Optional(key)] = _entity_selector(domain)
+        for key in SENSORS:
+            fields[vol.Optional(key)] = _entity_selector("sensor")
         schema = self.add_suggested_values_to_schema(vol.Schema(fields), user_input or options)
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
